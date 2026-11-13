@@ -82,3 +82,10 @@ ai_context/code_reviews/
 
 # Git worktrees
 /.worktrees/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
