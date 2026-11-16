@@ -99,7 +99,7 @@ export class ToolRegistrationManager {
     // Debug: Log image-related tools
     const imageTools = tools.filter(t => t.function.name.toLowerCase().includes('image'));
     if (imageTools.length > 0) {
-      console.log('[BACKEND-AGENT] Image-related tools available to agent:', imageTools.map(t => t.function.name));
+      logger.debug({ imageTools: imageTools.map(t => t.function.name) }, 'Image-related tools available to agent');
     }
 
     return tools;

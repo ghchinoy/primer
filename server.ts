@@ -1,7 +1,7 @@
 // Validate environment variables first - fail fast if missing
 import './src/config/env';
 
-import { createServer } from 'http';
+import { createServer, IncomingMessage } from 'http';
 import { parse } from 'url';
 import next from 'next';
 import { Server as SocketIOServer } from 'socket.io';
@@ -9,6 +9,56 @@ import OpenAI from 'openai';
 import type { ServerToClientEvents, ClientToServerEvents, InterServerEvents, SocketData } from './src/app/types';
 import { env, ensureEnvInitialized } from './src/config/env';
 import { createModuleLogger } from './src/lib/logger';
+
+const MAX_INTERNAL_BODY_BYTES = 64 * 1024; // 64 KB limit for internal IPC endpoints
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours max disconnected session retention
+const ALLOWED_SESSION_UPDATE_KEYS = new Set([
+  'model',
+  'instructions',
+  'temperature',
+  'tools',
+  'voice',
+  'turn_detection',
+  'input_audio_transcription',
+  'modalities',
+  'max_response_output_tokens',
+  'tool_choice',
+]);
+
+function isAuthorizedInternalRequest(req: IncomingMessage): boolean {
+  const internalSecret = env.NEXTAUTH_SECRET;
+  const providedSecret = req.headers['x-internal-secret'];
+  if (internalSecret && providedSecret === internalSecret) {
+    return true;
+  }
+  const remoteAddr = req.socket?.remoteAddress || '';
+  const forwardedFor = req.headers['x-forwarded-for'];
+  if (
+    !forwardedFor &&
+    (remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function readBoundedBody(req: IncomingMessage, maxBytes = MAX_INTERNAL_BODY_BYTES): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    let received = 0;
+    req.on('data', (chunk: Buffer | string) => {
+      received += Buffer.byteLength(chunk);
+      if (received > maxBytes) {
+        req.destroy();
+        reject(new Error('Payload too large'));
+        return;
+      }
+      body += chunk.toString();
+    });
+    req.on('end', () => resolve(body));
+    req.on('error', reject);
+  });
+}
 
 // Initialize server in async IIFE to wait for env initialization
 (async () => {
@@ -18,7 +68,7 @@ import { createModuleLogger } from './src/lib/logger';
   const logger = createModuleLogger('socket-server');
 
   const dev = env.NODE_ENV !== 'production';
-  const hostname = 'localhost';
+  const hostname = process.env.HOSTNAME || (dev ? 'localhost' : '0.0.0.0');
   const port = parseInt(env.PORT || '3000', 10);
 
   // Initialize Next.js
@@ -68,9 +118,24 @@ class InMemorySessionStore {
       }
     }
   }
+
+  pruneExpired(ttlMs = SESSION_TTL_MS): number {
+    const cutoff = Date.now() - ttlMs;
+    let pruned = 0;
+    for (const [id, session] of this.sessions.entries()) {
+      if (session.status === 'disconnected' && session.last_active < cutoff) {
+        this.sessions.delete(id);
+        pruned++;
+      }
+    }
+    return pruned;
+  }
 }
 
 const sessionStore = new InMemorySessionStore();
+setInterval(() => {
+  sessionStore.pruneExpired();
+}, 15 * 60 * 1000).unref();
 
 app.prepare().then(() => {
   const httpServer = createServer(async (req, res) => {
@@ -79,82 +144,84 @@ app.prepare().then(() => {
       
       // Handle toast notification endpoint
       if (parsedUrl.pathname === '/api/toast' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => {
-          body += chunk.toString();
-        });
-        req.on('end', () => {
-          try {
-            const { sessionId, message, type = 'default' } = JSON.parse(body);
-            
-            logger.debug({ sessionId, message, type, totalSockets: io.sockets.sockets.size }, 'Received toast notification');
-            
-            let toastsSent = 0;
-            io.sockets.sockets.forEach((socket) => {
-              if (socket.data.sessionId === sessionId || sessionId === 'current-session') {
-                logger.debug({ socketId: socket.id, sessionId }, 'Emitting toast to socket');
-                socket.emit('server:message', {
-                  type: 'toast.show',
-                  data: {
-                    message,
-                    type
-                  }
-                });
-                toastsSent++;
-              }
-            });
-            
-            logger.debug({ toastsSent }, 'Total toasts sent');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-          } catch (error) {
-            logger.error(error, 'Error handling toast');
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Internal server error' }));
-          }
-        });
+        if (!isAuthorizedInternalRequest(req)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Forbidden' }));
+          return;
+        }
+        try {
+          const body = await readBoundedBody(req);
+          const { sessionId, message, type = 'default' } = JSON.parse(body);
+          
+          logger.debug({ sessionId, message, type, totalSockets: io.sockets.sockets.size }, 'Received toast notification');
+          
+          let toastsSent = 0;
+          io.sockets.sockets.forEach((socket) => {
+            if (socket.data.sessionId === sessionId || sessionId === 'current-session') {
+              logger.debug({ socketId: socket.id, sessionId }, 'Emitting toast to socket');
+              socket.emit('server:message', {
+                type: 'toast.show',
+                data: {
+                  message,
+                  type
+                }
+              });
+              toastsSent++;
+            }
+          });
+          
+          logger.debug({ toastsSent }, 'Total toasts sent');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true }));
+        } catch (error) {
+          logger.error(error, 'Error handling toast');
+          const status = error instanceof Error && error.message === 'Payload too large' ? 413 : 500;
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: status === 413 ? 'Payload too large' : 'Internal server error' }));
+        }
         return;
       }
 
       // Handle delegation status update endpoint
       if (parsedUrl.pathname === '/api/socket-delegation-status' && req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => {
-          body += chunk.toString();
-        });
-        req.on('end', () => {
-          try {
-            const { sessionId, delegationId, status, agentName, toolName, action } = JSON.parse(body);
-            
-            logger.debug({ sessionId, delegationId, status, agentName, toolName, action, totalSockets: io.sockets.sockets.size }, 'Received delegation status update');
-            
-            let updatesSent = 0;
-            io.sockets.sockets.forEach((socket) => {
-              if (socket.data.sessionId === sessionId) {
-                logger.debug({ socketId: socket.id, sessionId }, 'Emitting delegation status to socket');
-                socket.emit('server:message', {
-                  type: 'delegation.status',
-                  data: {
-                    delegationId,
-                    status,
-                    agentName,
-                    toolName,
-                    action
-                  }
-                });
-                updatesSent++;
-              }
-            });
-            
-            logger.debug({ updatesSent }, 'Total delegation status updates sent');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: true }));
-          } catch (error) {
-            logger.error(error, 'Error handling delegation status');
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Internal server error' }));
-          }
-        });
+        if (!isAuthorizedInternalRequest(req)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Forbidden' }));
+          return;
+        }
+        try {
+          const body = await readBoundedBody(req);
+          const { sessionId, delegationId, status, agentName, toolName, action } = JSON.parse(body);
+          
+          logger.debug({ sessionId, delegationId, status, agentName, toolName, action, totalSockets: io.sockets.sockets.size }, 'Received delegation status update');
+          
+          let updatesSent = 0;
+          io.sockets.sockets.forEach((socket) => {
+            if (socket.data.sessionId === sessionId) {
+              logger.debug({ socketId: socket.id, sessionId }, 'Emitting delegation status to socket');
+              socket.emit('server:message', {
+                type: 'delegation.status',
+                data: {
+                  delegationId,
+                  status,
+                  agentName,
+                  toolName,
+                  action
+                }
+              });
+              updatesSent++;
+            }
+          });
+          
+          logger.debug({ updatesSent }, 'Total delegation status updates sent');
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true }));
+        } catch (error) {
+          logger.error(error, 'Error handling delegation status');
+          const status = error instanceof Error && error.message === 'Payload too large' ? 413 : 500;
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: status === 413 ? 'Payload too large' : 'Internal server error' }));
+        }
         return;
       }
       
@@ -343,18 +410,24 @@ app.prepare().then(() => {
       }
 
       if (parsed.type === 'session.update') {
-        if (socket.data.sessionId) {
+        if (socket.data.sessionId && parsed.session && typeof parsed.session === 'object') {
           const currentSession = sessionStore.get(socket.data.sessionId);
+          const sanitizedSession: Record<string, unknown> = {};
+          for (const [key, value] of Object.entries(parsed.session)) {
+            if (ALLOWED_SESSION_UPDATE_KEYS.has(key)) {
+              sanitizedSession[key] = value;
+            }
+          }
           logger.debug({
             sessionId: socket.data.sessionId,
             currentData: currentSession?.data,
-            newData: parsed.session
+            newData: sanitizedSession
           }, 'Updating session data');
           
           sessionStore.update(socket.data.sessionId, {
             data: {
               ...currentSession?.data,
-              ...parsed.session
+              ...sanitizedSession
             }
           });
         } else {

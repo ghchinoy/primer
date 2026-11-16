@@ -86,6 +86,25 @@ export async function POST(request: NextRequest) {
     await storage.createDirectory(basePath);
     
     const buffer = Buffer.from(await file.arrayBuffer());
+
+    // Verify magic-byte content signatures for binary formats to prevent disguised uploads
+    const lowerExt = fileExt.toLowerCase();
+    if (lowerExt === '.pdf' && (buffer.length < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-')) {
+      return NextResponse.json({ error: 'Invalid PDF file content' }, { status: 400 });
+    }
+    if (lowerExt === '.png' && (buffer.length < 8 || !buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))) {
+      return NextResponse.json({ error: 'Invalid PNG file content' }, { status: 400 });
+    }
+    if ((lowerExt === '.jpg' || lowerExt === '.jpeg') && (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff)) {
+      return NextResponse.json({ error: 'Invalid JPEG file content' }, { status: 400 });
+    }
+    if (lowerExt === '.gif' && (buffer.length < 6 || !['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString('ascii')))) {
+      return NextResponse.json({ error: 'Invalid GIF file content' }, { status: 400 });
+    }
+    if (lowerExt === '.docx' && (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b)) {
+      return NextResponse.json({ error: 'Invalid DOCX archive content' }, { status: 400 });
+    }
+
     await storage.storeFile(filePath, buffer);
 
     // Use the filename (without extension) as the ID

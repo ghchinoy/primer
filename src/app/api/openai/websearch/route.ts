@@ -3,11 +3,11 @@ import OpenAI from "openai";
 import type { WebSearchTool } from "openai/resources/responses/responses";
 import { createModuleLogger } from '@/lib/logger';
 
-const openai = new OpenAI();
 const logger = createModuleLogger('openai-websearch');
 
 export async function POST(req: Request) {
   try {
+    const openai = new OpenAI();
     const { 
       model, 
       query, 

@@ -8,11 +8,11 @@ import type {
 } from "openai/resources/responses/responses";
 import { createModuleLogger } from '@/lib/logger';
 
-const openai = new OpenAI();
 const logger = createModuleLogger('openai-multi');
 
 export async function POST(req: Request) {
   try {
+    const openai = new OpenAI();
     const { 
       task, 
       model, 

@@ -9,6 +9,10 @@ const logger = createModuleLogger('backend-agent-toast');
  * In local development, use localhost with the configured port
  */
 function getSocketServerUrl(): string {
+  if (env.INTERNAL_SOCKET_SERVER_URL) {
+    return env.INTERNAL_SOCKET_SERVER_URL;
+  }
+
   // In deployed environments, NEXT_PUBLIC_SOCKET_SERVER_URL should be set
   // This is the public URL of the server (e.g., https://your-app.onrender.com)
   const publicSocketUrl = env.NEXT_PUBLIC_SOCKET_SERVER_URL;
@@ -44,11 +48,15 @@ export async function sendToastNotification(sessionId: string, message: string, 
   
   try {
     const fetchStart = Date.now();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (env.NEXTAUTH_SECRET) {
+      headers['x-internal-secret'] = env.NEXTAUTH_SECRET;
+    }
     const response = await fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         sessionId,
         message,

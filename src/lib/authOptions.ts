@@ -27,21 +27,52 @@ export const authOptions: NextAuthOptions = {
   },
   callbacks: {
     signIn: async ({ user, account, profile: _profile }) => {
-      if (user?.email) {
-        const headersList = await headers();
-        const userAgent = headersList.get('user-agent') || 'unknown';
-
-        const auditRequest = {
-          headers: new Headers({
-            'user-agent': userAgent,
-          }),
-        };
-
-        await auditAuthSuccess(user.email, auditRequest, {
-          provider: account?.provider || 'google',
-          providerAccountId: account?.providerAccountId,
-        });
+      const email = user?.email?.toLowerCase().trim();
+      if (!email) {
+        return false;
       }
+
+      const headersList = await headers();
+      const userAgent = headersList.get('user-agent') || 'unknown';
+
+      const auditRequest = {
+        headers: new Headers({
+          'user-agent': userAgent,
+        }),
+      };
+
+      // Optional domain allowlist (e.g., ALLOWED_EMAIL_DOMAINS="google.com,example.com")
+      const allowedDomainsRaw = env.ALLOWED_EMAIL_DOMAINS?.trim();
+      if (allowedDomainsRaw) {
+        const allowedDomains = allowedDomainsRaw
+          .split(',')
+          .map((d: string) => d.trim().toLowerCase())
+          .filter(Boolean);
+        const emailDomain = email.split('@')[1] || '';
+        if (allowedDomains.length > 0 && !allowedDomains.includes(emailDomain)) {
+          await auditLog('auth.failure', email, auditRequest, {
+            reason: 'domain_not_allowed',
+            emailDomain,
+          });
+          return false;
+        }
+      }
+
+      // Optional pre-provisioned user check (REQUIRE_USER_ROLE="true")
+      if (env.REQUIRE_USER_ROLE === 'true') {
+        const roles = getMergedUserRolesForUser(email);
+        if (!roles || roles.length === 0) {
+          await auditLog('auth.failure', email, auditRequest, {
+            reason: 'no_assigned_role',
+          });
+          return false;
+        }
+      }
+
+      await auditAuthSuccess(user.email!, auditRequest, {
+        provider: account?.provider || 'google',
+        providerAccountId: account?.providerAccountId,
+      });
       return true;
     },
     session: async ({ session }) => {

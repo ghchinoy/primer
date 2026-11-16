@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import { createModuleLogger } from '@/lib/logger';
 
-const openai = new OpenAI();
 const logger = createModuleLogger('openai-generate-image');
 
 export async function POST(req: Request) {
   try {
+    const openai = new OpenAI();
     const { 
       prompt, 
       model = "dall-e-3",

@@ -1,0 +1,16 @@
+node_modules
+docs/node_modules
+docs/build
+docs/.docusaurus
+.next
+.git
+.github
+.env
+.env.*
+!.env.example
+storage
+coverage
+test-results
+playwright-report
+*.log
+audit

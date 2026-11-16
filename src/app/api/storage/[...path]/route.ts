@@ -42,6 +42,15 @@ export async function GET(
     
     // Remove leading slashes to ensure relative path
     filePath = filePath.replace(/^\/+/, '');
+
+    // Block access to internal configuration files (e.g., config/users.json)
+    const firstSegment = filePath.split(/[\\/]/)[0]?.toLowerCase();
+    if (firstSegment === 'config') {
+      return NextResponse.json(
+        { error: 'Access denied' },
+        { status: 403 }
+      );
+    }
     
     const storage = StorageServiceFactory.getInstance();
 
@@ -79,13 +88,28 @@ export async function GET(
     const contentType = getContentType(ext);
 
     // Return file with appropriate headers
+    const responseHeaders: Record<string, string> = {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
+      'ETag': etag,
+      'Last-Modified': lastModified.toUTCString(),
+      'X-Content-Type-Options': 'nosniff',
+    };
+
+    // Force attachment disposition on active document types to prevent stored XSS
+    if (
+      contentType.startsWith('text/html') ||
+      contentType.startsWith('image/svg+xml') ||
+      contentType.startsWith('application/xml') ||
+      contentType.startsWith('text/xml')
+    ) {
+      const safeDownloadName = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_') || 'download';
+      responseHeaders['Content-Disposition'] = `attachment; filename="${safeDownloadName}"`;
+      responseHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    }
+
     return new NextResponse(new Uint8Array(buffer), {
-      headers: {
-        'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=300, stale-while-revalidate=86400',
-        'ETag': etag,
-        'Last-Modified': lastModified.toUTCString()
-      },
+      headers: responseHeaders,
     });
   } catch (error) {
     logger.error(error, 'Error serving file');

@@ -781,6 +781,20 @@ export function useHandleServerEvent({
                 call_id: outputItem.call_id,
                 arguments: outputItem.arguments,
               });
+            } else if (
+              serverEvent.type === "response.completed" &&
+              outputItem.type === "message" &&
+              outputItem.content
+            ) {
+              outputItem.content.forEach((content) => {
+                if (content.type === "output_text" || content.type === "text") {
+                  const itemId = outputItem.id;
+                  if (itemId) {
+                    updateTranscriptMessage(itemId, content.text, false);
+                    updateTranscriptItemStatus(itemId, "DONE");
+                  }
+                }
+              });
             }
           });
         }
@@ -802,25 +816,6 @@ export function useHandleServerEvent({
         const deltaText = serverEvent.delta || "";
         if (itemId) {
           updateTranscriptMessage(itemId, deltaText, true);
-        }
-        break;
-      }
-
-      case "response.completed": {
-        if (serverEvent.response?.output) {
-          serverEvent.response.output.forEach((outputItem) => {
-            if (outputItem.type === "message" && outputItem.content) {
-              outputItem.content.forEach((content) => {
-                if (content.type === "output_text" || content.type === "text") {
-                  const itemId = outputItem.id;
-                  if (itemId) {
-                    updateTranscriptMessage(itemId, content.text, false);
-                    updateTranscriptItemStatus(itemId, "DONE");
-                  }
-                }
-              });
-            }
-          });
         }
         break;
       }

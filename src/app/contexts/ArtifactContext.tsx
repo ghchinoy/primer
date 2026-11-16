@@ -806,6 +806,10 @@ export function ArtifactProvider({ children }: { children: React.ReactNode }) {
       if (rev === undefined && artifact && typeof artifact === 'object' && artifact.id) {
         mergeArtifactUpdate({ artifact: artifact as Artifact });
       }
+      setState(prev => ({
+        ...prev,
+        isLoading: false
+      }));
       return artifact;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to fetch artifact';

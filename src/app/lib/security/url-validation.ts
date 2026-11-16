@@ -28,6 +28,8 @@ export function validateUrl(urlString: string): void {
   // Block localhost variations
   if (
     hostname === 'localhost' ||
+    hostname === 'localhost.localdomain' ||
+    hostname.endsWith('.localhost') ||
     hostname === '127.0.0.1' ||
     hostname === '::1' ||
     hostname === '0.0.0.0'
@@ -35,9 +37,30 @@ export function validateUrl(urlString: string): void {
     throw new Error('Access to localhost is not allowed');
   }
 
-  // Block AWS metadata endpoint
-  if (hostname === '169.254.169.254') {
+  // Block AWS/GCP/cloud metadata endpoints and internal domains
+  if (
+    hostname === '169.254.169.254' ||
+    hostname === 'metadata' ||
+    hostname === 'metadata.google.internal' ||
+    hostname === 'instance-data' ||
+    hostname.endsWith('.internal')
+  ) {
     throw new Error('Access to cloud metadata endpoints is not allowed');
+  }
+
+  // Block integer, hex (0x...), or octal (0177...) IPv4 representations
+  if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname) || /^0\d+\./.test(hostname) || /\.0\d+/.test(hostname)) {
+    throw new Error('Access to non-standard IP formats is not allowed');
+  }
+
+  // Block loopback 127.0.0.0/8 and 0.0.0.0/8
+  if (hostname.match(/^127\./) || hostname.match(/^0\./)) {
+    throw new Error('Access to localhost is not allowed');
+  }
+
+  // Block CGNAT / internal cloud ranges (100.64.0.0/10)
+  if (hostname.match(/^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\./)) {
+    throw new Error('Access to private IP ranges is not allowed');
   }
 
   // Block private IP ranges (RFC 1918)
@@ -72,7 +95,10 @@ export function validateUrl(urlString: string): void {
   if (
     ipv6Hostname === '::' ||
     ipv6Hostname === '::1' ||
+    ipv6Hostname === '0:0:0:0:0:0:0:1' ||
+    ipv6Hostname === '0:0:0:0:0:0:0:0' ||
     ipv6Hostname.startsWith('::1') ||
+    ipv6Hostname.startsWith('::ffff:') ||
     ipv6Hostname.startsWith('fc00:') ||
     ipv6Hostname.startsWith('fd00:') ||
     ipv6Hostname.startsWith('fe80:')

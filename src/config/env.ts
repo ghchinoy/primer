@@ -38,6 +38,9 @@ async function initializeEnv() {
       DEV_AUTH_BYPASS_EMAIL: process.env.DEV_AUTH_BYPASS_EMAIL,
       STORAGE_ROOT_PATH: process.env.STORAGE_ROOT_PATH,
       USER_ROLE_MAPPINGS: process.env.USER_ROLE_MAPPINGS,
+      ALLOWED_EMAIL_DOMAINS: process.env.ALLOWED_EMAIL_DOMAINS,
+      REQUIRE_USER_ROLE: process.env.REQUIRE_USER_ROLE,
+      INTERNAL_SOCKET_SERVER_URL: process.env.INTERNAL_SOCKET_SERVER_URL,
       NEXT_PUBLIC_DELEGATION_TIMEOUT_MS: process.env.NEXT_PUBLIC_DELEGATION_TIMEOUT_MS,
       MODULE_REGISTRY_URLS: process.env.MODULE_REGISTRY_URLS,
       MODULE_REGISTRY_TOKEN: process.env.MODULE_REGISTRY_TOKEN,
@@ -87,6 +90,9 @@ async function initializeEnv() {
       DEV_AUTH_BYPASS_EMAIL: z.string().optional(),
       STORAGE_ROOT_PATH: z.string().optional(),
       USER_ROLE_MAPPINGS: z.string().optional(),
+      ALLOWED_EMAIL_DOMAINS: z.string().optional(),
+      REQUIRE_USER_ROLE: z.enum(['true', 'false']).optional(),
+      INTERNAL_SOCKET_SERVER_URL: z.string().url().optional(),
 
       // Agent configuration
       NEXT_PUBLIC_DELEGATION_TIMEOUT_MS: z.string().optional(), // Delegation timeout in milliseconds (default: 900000 = 15 min)

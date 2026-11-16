@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import { createModuleLogger } from '@/lib/logger';
 
-const openai = new OpenAI();
 const logger = createModuleLogger('openai-text');
 
 export async function POST(req: Request) {
   try {
+    const openai = new OpenAI();
     const { model, instructions, input, messages } = await req.json();
 
     // If messages are provided, use them as input array

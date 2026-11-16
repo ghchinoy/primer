@@ -77,6 +77,19 @@ describe('URL Validation - SSRF Protection', () => {
         expect(() => validateUrl('http://169.254.169.254')).toThrow('Access to cloud metadata endpoints is not allowed');
         expect(() => validateUrl('http://169.254.169.254/latest/meta-data')).toThrow('Access to cloud metadata endpoints is not allowed');
       });
+
+      it('should block GCP and internal metadata hostnames', () => {
+        expect(() => validateUrl('http://metadata.google.internal/computeMetadata/v1/')).toThrow('Access to cloud metadata endpoints is not allowed');
+        expect(() => validateUrl('http://metadata/computeMetadata/v1/')).toThrow('Access to cloud metadata endpoints is not allowed');
+        expect(() => validateUrl('http://service.internal/api')).toThrow('Access to cloud metadata endpoints is not allowed');
+      });
+
+      it('should block CGNAT and IPv4-mapped IPv6 addresses', () => {
+        expect(() => validateUrl('http://100.64.0.1')).toThrow('Access to private IP ranges is not allowed');
+        expect(() => validateUrl('http://100.127.255.254')).toThrow('Access to private IP ranges is not allowed');
+        expect(() => validateUrl('http://[::ffff:127.0.0.1]')).toThrow('Access to private IPv6 addresses is not allowed');
+        expect(() => validateUrl('http://[::ffff:169.254.169.254]')).toThrow('Access to private IPv6 addresses is not allowed');
+      });
     });
 
     describe('Private IP Range Protection (RFC 1918)', () => {

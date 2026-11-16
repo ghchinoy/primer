@@ -3,11 +3,11 @@ import OpenAI from "openai";
 import type { EasyInputMessage, ResponseInputText, ResponseInputImage } from "openai/resources/responses/responses";
 import { createModuleLogger } from '@/lib/logger';
 
-const openai = new OpenAI();
 const logger = createModuleLogger('openai-vision');
 
 export async function POST(req: Request) {
   try {
+    const openai = new OpenAI();
     const { model, prompt, imageUrls, detail = "auto" } = await req.json();
 
     if (!imageUrls || !Array.isArray(imageUrls) || imageUrls.length === 0) {

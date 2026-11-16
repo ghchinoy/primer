@@ -32,11 +32,11 @@ const logger = createModuleLogger('backend-agent-ai-handler');
 const ANTHROPIC_BACKEND_AGENT_MAX_OUTPUT_TOKENS = 128_000;
 
 const openai = new OpenAI({
-  apiKey: env.OPENAI_API_KEY,
+  apiKey: env.OPENAI_API_KEY || 'build-placeholder',
 });
 
 const anthropic = new Anthropic({
-  apiKey: env.ANTHROPIC_API_KEY,
+  apiKey: env.ANTHROPIC_API_KEY || 'build-placeholder',
 });
 
 type AnthropicMessageCreateParams = Omit<

@@ -19,6 +19,10 @@ export class DelegationStatusManager {
    * In local development, use localhost with the configured port
    */
   private static getSocketServerUrl(): string {
+    if (env.INTERNAL_SOCKET_SERVER_URL) {
+      return env.INTERNAL_SOCKET_SERVER_URL;
+    }
+
     // In deployed environments, NEXT_PUBLIC_SOCKET_SERVER_URL should be set
     // This is the public URL of the server (e.g., https://your-app.onrender.com)
     const publicSocketUrl = env.NEXT_PUBLIC_SOCKET_SERVER_URL;
@@ -32,6 +36,16 @@ export class DelegationStatusManager {
     // Fallback to localhost for local development
     const port = env.PORT || '3000';
     return `http://localhost:${port}`;
+  }
+
+  private static getInternalHeaders(): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (env.NEXTAUTH_SECRET) {
+      headers['x-internal-secret'] = env.NEXTAUTH_SECRET;
+    }
+    return headers;
   }
 
   /**
@@ -64,9 +78,7 @@ export class DelegationStatusManager {
       const fetchStart = Date.now();
       const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.getInternalHeaders(),
         body: JSON.stringify({ 
           sessionId, 
           delegationId, 
@@ -128,9 +140,7 @@ export class DelegationStatusManager {
       const fetchStart = Date.now();
       const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: this.getInternalHeaders(),
         body: JSON.stringify({ 
           sessionId, 
           delegationId, 
