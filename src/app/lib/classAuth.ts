@@ -98,6 +98,29 @@ export async function canAccessExperience(
 }
 
 /**
+ * Whether a class with this id exists in the experience's classes.json
+ * (active or not). Used to make sure a client-supplied classId belongs to
+ * the experience the caller is authorized for.
+ */
+export async function isClassInExperience(experienceId: string, classId: string): Promise<boolean> {
+  if (!classId) return false;
+  const storage = StorageServiceFactory.getInstance();
+  const classesPath = path.join(experienceId, 'classes.json');
+
+  try {
+    if (await storage.fileExists(classesPath)) {
+      const content = await storage.readFile(classesPath);
+      const config = JSON.parse(content.toString()) as ClassesConfig;
+      return Array.isArray(config.classes) && config.classes.some(cls => cls.id === classId);
+    }
+  } catch (error) {
+    logger.error(error, 'Error checking class membership of experience');
+  }
+
+  return false;
+}
+
+/**
  * Get class info for a user accessing an experience
  * Returns the class name if user is a class member
  */

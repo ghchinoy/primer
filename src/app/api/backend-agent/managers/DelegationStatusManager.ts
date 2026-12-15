@@ -9,6 +9,7 @@
 
 import { createModuleLogger } from '@/lib/logger';
 import { env } from '@/config/env';
+import { internalApiHeaders } from '@/lib/internalApiAuth';
 
 const logger = createModuleLogger('backend-agent-delegation-status');
 
@@ -36,16 +37,6 @@ export class DelegationStatusManager {
     // Fallback to localhost for local development
     const port = env.PORT || '3000';
     return `http://localhost:${port}`;
-  }
-
-  private static getInternalHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (env.NEXTAUTH_SECRET) {
-      headers['x-internal-secret'] = env.NEXTAUTH_SECRET;
-    }
-    return headers;
   }
 
   /**
@@ -78,7 +69,10 @@ export class DelegationStatusManager {
       const fetchStart = Date.now();
       const response = await fetch(url, {
         method: 'POST',
-        headers: this.getInternalHeaders(),
+        headers: {
+          'Content-Type': 'application/json',
+          ...internalApiHeaders(),
+        },
         body: JSON.stringify({ 
           sessionId, 
           delegationId, 
@@ -140,7 +134,10 @@ export class DelegationStatusManager {
       const fetchStart = Date.now();
       const response = await fetch(url, {
         method: 'POST',
-        headers: this.getInternalHeaders(),
+        headers: {
+          'Content-Type': 'application/json',
+          ...internalApiHeaders(),
+        },
         body: JSON.stringify({ 
           sessionId, 
           delegationId, 

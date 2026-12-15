@@ -70,6 +70,12 @@ jest.mock('@/app/lib/workflow-phases/objectiveSignals', () => ({
   fireObjectiveSignal: jest.fn().mockResolvedValue(undefined),
 }));
 
+jest.mock('@/lib/socketAuthorization', () => ({
+  canPlayExperience: jest.fn(),
+  canUseSession: jest.fn(),
+}));
+import { canPlayExperience, canUseSession } from '@/lib/socketAuthorization';
+
 describe('POST /api/backend-agent - Integration Tests', () => {
   let mockRateLimit: jest.SpyInstance;
   let mockGetToken: jest.SpyInstance;
@@ -87,6 +93,10 @@ describe('POST /api/backend-agent - Integration Tests', () => {
     });
 
     jest.spyOn(rateLimitModule, 'getClientIdentifier').mockReturnValue('test-client');
+
+    // Authorized by default; the authorization tests below override these.
+    (canPlayExperience as jest.Mock).mockResolvedValue(true);
+    (canUseSession as jest.Mock).mockResolvedValue(true);
 
     // Mock auth token
     mockGetToken = jest.spyOn(nextAuthJwt, 'getToken').mockResolvedValue({
@@ -529,7 +539,7 @@ describe('POST /api/backend-agent - Integration Tests', () => {
       expect(typeof callArgs[2].imageCount).toBe('number');
     });
 
-    it('should log anonymous user requests', async () => {
+    it('should reject anonymous requests before running or auditing the agent', async () => {
       mockGetToken.mockResolvedValue(null);
       const auditLogger = await import('@/lib/audit-logger');
       const { auditBackendAgent } = auditLogger;
@@ -546,13 +556,74 @@ describe('POST /api/backend-agent - Integration Tests', () => {
         })
       });
 
+      const response = await POST(request);
+
+      expect(response.status).toBe(401);
+      expect(auditBackendAgent).not.toHaveBeenCalled();
+      expect(ExperienceConfigLoader.loadExperience).not.toHaveBeenCalled();
+      expect(AIRequestHandler.sendInitialRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Authorization', () => {
+    const makeRequest = () => new NextRequest('http://localhost:3000/api/backend-agent', {
+      method: 'POST',
+      body: JSON.stringify({
+        agentType: 'test-agent',
+        experienceId: 'test-exp',
+        delegationId: 'test-delegation'
+      })
+    });
+
+    it('checks experience access and session ownership for the signed-in user', async () => {
+      const response = await POST(makeRequest());
+
+      expect(response.status).toBe(200);
+      expect(canPlayExperience).toHaveBeenCalledWith('test@example.com', 'test-exp');
+      expect(canUseSession).toHaveBeenCalledWith('test@example.com', 'test-exp', 'test-session');
+    });
+
+    it('returns 403 and runs nothing when the user cannot access the experience', async () => {
+      (canPlayExperience as jest.Mock).mockResolvedValue(false);
+
+      const response = await POST(makeRequest());
+      const data = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(data.error).toBe('You do not have access to this experience');
+      expect(canUseSession).not.toHaveBeenCalled();
+      expect(ExperienceConfigLoader.loadExperience).not.toHaveBeenCalled();
+      expect(AIRequestHandler.sendInitialRequest).not.toHaveBeenCalled();
+      expect(DelegationStatusManager.sendStatusMessage).not.toHaveBeenCalled();
+    });
+
+    it("returns 403 and runs nothing when the session belongs to another user", async () => {
+      (canUseSession as jest.Mock).mockResolvedValue(false);
+
+      const response = await POST(makeRequest());
+      const data = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(data.error).toBe('You do not have access to this session');
+      expect(ExperienceConfigLoader.loadExperience).not.toHaveBeenCalled();
+      expect(AIRequestHandler.sendInitialRequest).not.toHaveBeenCalled();
+      expect(DelegationStatusManager.sendStatusMessage).not.toHaveBeenCalled();
+    });
+
+    it('uses the identity from the session token, not request fields', async () => {
+      const request = new NextRequest('http://localhost:3000/api/backend-agent', {
+        method: 'POST',
+        body: JSON.stringify({
+          agentType: 'test-agent',
+          experienceId: 'test-exp',
+          userEmail: 'admin@example.com'
+        }),
+        headers: { 'x-user-email': 'admin@example.com' }
+      });
+
       await POST(request);
 
-      expect(auditBackendAgent).toHaveBeenCalledWith(
-        'anonymous',
-        expect.any(Object),
-        expect.any(Object)
-      );
+      expect(canPlayExperience).toHaveBeenCalledWith('test@example.com', 'test-exp');
     });
   });
 

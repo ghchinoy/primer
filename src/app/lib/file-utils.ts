@@ -64,6 +64,15 @@ export function assertSafeSessionId(sessionId: string): void {
   }
 }
 
+export function assertSafeClassId(classId: string): void {
+  if (!classId) {
+    throw new Error('Class ID is required');
+  }
+  if (!SAFE_ID.test(classId)) {
+    throw new Error(`Invalid class ID: ${classId}`);
+  }
+}
+
 /**
  * Resolve `userPath` against `experienceFolder` and assert the result stays
  * inside it. Throws on traversal (`..`, absolute paths, null bytes) — callers

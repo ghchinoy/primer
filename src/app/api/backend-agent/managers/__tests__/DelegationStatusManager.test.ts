@@ -67,6 +67,25 @@ describe('DelegationStatusManager', () => {
       );
     });
 
+    it('should send the internal API secret header for both message types', async () => {
+      const { INTERNAL_API_HEADER, INTERNAL_API_SECRET_ENV } = jest.requireActual('@/lib/internalApiAuth');
+      const original = process.env[INTERNAL_API_SECRET_ENV];
+      process.env[INTERNAL_API_SECRET_ENV] = 's'.repeat(64);
+      try {
+        await DelegationStatusManager.sendStatusMessage('session-123', 'delegation-456', 'Thinking');
+        await DelegationStatusManager.sendToolExecution('session-123', 'delegation-456', 'Agent', 'tool');
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        for (const [, init] of mockFetch.mock.calls) {
+          expect(init.headers).toEqual(
+            expect.objectContaining({ [INTERNAL_API_HEADER]: 's'.repeat(64) })
+          );
+        }
+      } finally {
+        if (original === undefined) delete process.env[INTERNAL_API_SECRET_ENV];
+        else process.env[INTERNAL_API_SECRET_ENV] = original;
+      }
+    });
+
     it('should send status message with agent name', async () => {
       await DelegationStatusManager.sendStatusMessage(
         'session-123',

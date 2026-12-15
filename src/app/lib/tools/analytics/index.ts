@@ -9,6 +9,12 @@ import { ToolContext, ToolResponse } from '@/app/lib/tools/types';
 import { StorageServiceFactory } from '@/app/lib/storage/StorageServiceFactory';
 import { ClassSessionsIndex } from '@/app/lib/types';
 import path from 'path';
+import {
+  assertSafeClassId,
+  assertSafeExperienceId,
+  assertSafeRelativePath,
+  assertSafeSessionId,
+} from '@/app/lib/file-utils';
 
 // Tool definitions
 export const analyticsToolDefinitions = [
@@ -160,6 +166,35 @@ interface AnalyticsContext extends ToolContext {
 
 const CLASS_ANALYTICS_SESSION_PREFIX = 'class_analytics_';
 
+/**
+ * Build a storage path for analytics data, validating every segment.
+ *
+ * classId, sessionId and filePath arrive from model tool calls (and classId
+ * also from the client's agent.run event), so they must not be trusted. The
+ * storage layer only keeps paths inside the storage root, which still
+ * contains other experiences and config/users.json. Each id must be a plain
+ * id and the relative path must not contain '..' or be absolute, so the
+ * result always stays inside {experienceId}/{area}/{id}/.
+ */
+export function analyticsStoragePath(
+  experienceId: string,
+  area: 'class_data' | 'session_data',
+  id: string,
+  relativePath?: string,
+): string {
+  assertSafeExperienceId(experienceId);
+  if (area === 'class_data') {
+    assertSafeClassId(id);
+  } else {
+    assertSafeSessionId(id);
+  }
+  if (relativePath === undefined) {
+    return path.join(experienceId, area, id);
+  }
+  assertSafeRelativePath(relativePath);
+  return path.join(experienceId, area, id, relativePath);
+}
+
 /** Resolve classId from tool args, orchestrator context, or synthetic session id. */
 export function resolveAnalyticsClassId(
   args: { classId?: string },
@@ -193,7 +228,7 @@ async function listClassSessions(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const indexPath = path.join(experienceId, 'class_data', args.classId, 'sessions_index.json');
+    const indexPath = analyticsStoragePath(experienceId, 'class_data', args.classId, 'sessions_index.json');
 
     if (!await storage.fileExists(indexPath)) {
       return {
@@ -249,7 +284,7 @@ async function readSessionFile(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const fullPath = path.join(experienceId, 'session_data', args.sessionId, args.filePath);
+    const fullPath = analyticsStoragePath(experienceId, 'session_data', args.sessionId, args.filePath);
 
     if (!await storage.fileExists(fullPath)) {
       return {
@@ -295,7 +330,7 @@ async function writeSessionFile(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const fullPath = path.join(experienceId, 'session_data', args.sessionId, args.filePath);
+    const fullPath = analyticsStoragePath(experienceId, 'session_data', args.sessionId, args.filePath);
 
     await storage.storeFile(fullPath, Buffer.from(args.content, 'utf-8'));
 
@@ -334,8 +369,7 @@ async function listSessionFiles(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const basePath = path.join(experienceId, 'session_data', args.sessionId);
-    const targetPath = args.subPath ? path.join(basePath, args.subPath) : basePath;
+    const targetPath = analyticsStoragePath(experienceId, 'session_data', args.sessionId, args.subPath || undefined);
 
     const files = await storage.listFiles(targetPath);
     const directories = await storage.listDirectories(targetPath);
@@ -376,7 +410,7 @@ async function readClassData(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const fullPath = path.join(experienceId, 'class_data', args.classId, args.filePath);
+    const fullPath = analyticsStoragePath(experienceId, 'class_data', args.classId, args.filePath);
 
     if (!await storage.fileExists(fullPath)) {
       return {
@@ -447,7 +481,7 @@ async function writeClassData(
 
   try {
     const storage = StorageServiceFactory.getInstance();
-    const fullPath = path.join(experienceId, 'class_data', classId, args.filePath);
+    const fullPath = analyticsStoragePath(experienceId, 'class_data', classId, args.filePath);
 
     await storage.storeFile(fullPath, Buffer.from(args.content, 'utf-8'));
 
@@ -488,11 +522,14 @@ async function batchReadSessionFiles(
     const storage = StorageServiceFactory.getInstance();
     const results: Record<string, { content: string; error?: string }> = {};
 
+    // Validate the shared file path once, before touching any session.
+    assertSafeRelativePath(args.filePath);
+
     await Promise.all(
       args.sessionIds.map(async (sessionId) => {
-        const fullPath = path.join(experienceId, 'session_data', sessionId, args.filePath);
-        
         try {
+          // Inside the try so one invalid sessionId doesn't fail the batch.
+          const fullPath = analyticsStoragePath(experienceId, 'session_data', sessionId, args.filePath);
           if (await storage.fileExists(fullPath)) {
             const content = await storage.readFileAsText(fullPath);
             results[sessionId] = { content };

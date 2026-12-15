@@ -2,7 +2,7 @@
 
 - **Date**: 2026-11-13
 - **Status**: Approved after EGM Goldfish Audit (`Design Critic`, `Implementation Readiness`, `Codebase Details`)
-- **Target Repository**: `primer` (`v0.45.44`)
+- **Target Repository**: `primer` (`v0.45.47`, synced with `upstream/main` through PR #35)
 - **Beads (`bd`) Tracking**: Linked via `--spec-id docs/plans/2026-11-13-google-cloud-first-primer.md`
 
 ---
@@ -13,10 +13,10 @@
 Transform **Primer** from a local-filesystem, OpenAI-dependent prototype into a **Google Cloud-native, enterprise-ready educational simulation platform** deployed on **Google Cloud Run** behind **Identity-Aware Proxy (IAP)** at `*.int.aaie.cloud` for internal colleagues. All AI capabilities—realtime voice/multimodal interaction, backend reasoning/delegation, web search grounding, vision analysis, and image generation—will run on **Vertex AI Gemini** (`gemini-3.8-live`, `gemini-3.5-pro`, `gemini-3.5-flash`, `gemini-3.1-flash-lite`, `gemini-3.1-flash-image-preview`) using **Cloud Run Service Account Application Default Credentials (ADC)** instead of static API keys. State and assets will persist in **Firestore** and a dedicated **Google Cloud Storage (GCS)** bucket, and authenticated colleagues will default to the **`EDUCATOR`** role with an administrative role-management UI at `/admin/users`.
 
 ### 1.2 How is it done today, and what are the limits of current practice?
-Today, Primer (`v0.45.44`) has four architectural limitations that block multi-user Cloud Run deployment:
+Today, Primer (`v0.45.47`) has four architectural limitations that block multi-user Cloud Run deployment:
 1. **OpenAI & Static API Key Coupling**:
    - Realtime voice uses OpenAI's WebRTC Realtime API (`gpt-realtime` / `gpt-4o-realtime-preview`) via `src/app/lib/realtimeConnection.ts` and `/api/session/route.ts`, requiring `OPENAI_API_KEY`.
-   - Backend agent calls (`AIRequestHandler.ts`), proxy endpoints (`/api/openai/{text,multi,vision,websearch,generate-image}`), built-in server tools (`src/app/lib/tools/builtin/builtin-server.ts`), and `server.ts` text fallback default to OpenAI (`gpt-4o` / `gpt-4o-mini` / `gpt-image-1`).
+   - Backend agent calls (`AIRequestHandler.ts`), proxy endpoints (`/api/openai/{text,multi,vision,websearch,generate-image}`), and built-in server tools (`src/app/lib/tools/builtin/builtin-server.ts`) default to OpenAI (`gpt-4o` / `gpt-4o-mini` / `gpt-image-1`).
    - Even when Google models are selected (`provider-adapter.ts`, `NanoBananaStrategy.ts`), Primer initializes `new GoogleGenAI({ apiKey: env.GOOGLE_AI_API_KEY })` against the consumer Gemini Developer API rather than Vertex AI with Service Account ADC.
    - `GET /api/health` (`src/app/api/health/route.ts`) returns HTTP `503` whenever `OPENAI_API_KEY` or `NEXTAUTH_SECRET` is unset, failing container health checks on ADC-only Cloud Run deployments.
 2. **Ephemeral Local Filesystem State (`STORAGE_ROOT_PATH`)**:
@@ -188,7 +188,6 @@ Drawing directly from `gemini-avatar` (`livebridge/conn.go`, `frontend/src/lib/l
    - **`/api/openai/text/route.ts` & `/api/openai/multi/route.ts` (`task === 'text'`)**: Route to `getGenAIClient('global').models.generateContent` and return `{ id, output_text, output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] }`.
    - **`/api/openai/vision/route.ts`, `/api/openai/multi/route.ts` (`task === 'vision'`), & `src/app/lib/tools/builtin/builtin-server.ts` (`getSceneDescription`)**: Convert `imageUrls` (`data:` URIs or local/HTTP URLs) into Gemini `inlineData` parts and call `getGenAIClient('global').models.generateContent` with `gemini-3.5-flash`.
    - **`/api/openai/generate-image/route.ts`**: Route to `getGenAIClient('global').models.generateContent` with `model: env.IMAGE_GENERATION_MODEL || 'gemini-3.1-flash-image-preview'` and `responseModalities: ['TEXT', 'IMAGE']`, returning `{ url: 'data:image/png;base64,...', revisedPrompt }`.
-   - **`server.ts` (`conversation.item.create` text fallback)**: Make `const openai = env.OPENAI_API_KEY ? new OpenAI({ apiKey: env.OPENAI_API_KEY }) : null;` optional at startup, and stream via `getGenAIClient('global').models.generateContentStream` when `isGoogleAIConfigured() && !openai`.
 3. **Image Generation (`NanoBananaStrategy.ts`, `ImageGenerationStrategy.ts`, & `image.ts`)**:
    - Add `model?: string` to `MultiTurnGenerationOptions` in `src/app/lib/tools/image-generator/strategies/ImageGenerationStrategy.ts`.
    - Refactor `NanoBananaStrategy` to obtain its client from `getGenAIClient('global')` (supporting Vertex AI ADC without `GOOGLE_AI_API_KEY`).
@@ -343,7 +342,7 @@ Per `./docs/extending/adding-a-database.md` and the user requirement **"A dedica
 | `src/app/types/socket.ts` | Modify | `primer-wio` (`primer-wio.1`) | Add `live:connect`, `live:audio_in`, `live:client_event`, `live:disconnect`, `live:audio_out`, `live:server_event`, and `live:error` to `ClientToServerEvents` and `ServerToClientEvents`. |
 | `src/server/gemini-live-bridge.ts` | Create | `primer-wio` (`primer-wio.1`) | Socket.IO <-> Vertex AI `gemini-3.8-live` (`us-central1`) bidirectional bridge, audio/transcript/tool translator, smart `session.update` diffing, and session resumption. |
 | `src/server/__tests__/gemini-live-bridge.test.ts` | Create | `primer-wio` (`primer-wio.1`) | Unit tests for `GeminiLiveBridge` event translation, mic mute `session.update` no-op, tool call round-trip, and interruption handling. |
-| `server.ts` | Modify | `primer-wio` (`primer-wio.1`) | Register `GeminiLiveBridge` handlers on Socket.IO, authenticate Socket.IO handshakes via `io.use(...)`, allow same-origin / `*.int.aaie.cloud` CORS, and support Gemini streaming in `conversation.item.create`. |
+| `server.ts` | Modify | `primer-wio` (`primer-wio.1`) | Register `GeminiLiveBridge` handlers on Socket.IO and allow same-origin / `*.int.aaie.cloud` CORS (reusing upstream `createSocketAuthMiddleware()` and `internalApiAuth.ts`). |
 | `src/app/lib/live/pcm-mic.ts` | Create | `primer-wio` (`primer-wio.2`) | 16 kHz mono Int16 PCM `AudioWorkletNode` microphone capture (adapted from `gemini-avatar`). |
 | `src/app/lib/live/pcm-player.ts` | Create | `primer-wio` (`primer-wio.2`) | 24 kHz mono Int16 PCM Web Audio scheduled player with instant `flush()` on barge-in and `setMuted(muted)` speaker control. |
 | `src/app/lib/geminiLiveConnection.ts` | Create | `primer-wio` (`primer-wio.2`) | Browser connection adapter implementing `{ pc, dc, cleanup }` over Socket.IO + `PcmMic` + `PcmPlayer`. |
@@ -358,6 +357,7 @@ Per `./docs/extending/adding-a-database.md` and the user requirement **"A dedica
 | `src/lib/devAuth.ts` | Modify | `primer-ief` (`primer-ief.1`) | Update `getEffectiveUserEmail(session, headers)` and export `resolveRequestUserEmail(request)` supporting NextAuth JWT cookie, IAP/Firebase headers, and dev bypass. |
 | `src/lib/getCachedSession.ts` | Modify | `primer-ief` (`primer-ief.1`) | Fall back to `verifyRequestIdentity(await headers())` + `ensureUserProvisioned(email)` when `getServerSession(authOptions)` returns `null`. |
 | `src/lib/authOptions.ts` | Modify | `primer-ief` (`primer-ief.1`) | Hydrate user cache in callbacks and provide deterministic runtime fallback secret when `IAP_ENABLED === 'true'` and `NEXTAUTH_SECRET` is unset. |
+| `src/lib/socketAuth.ts` | Modify | `primer-ief` (`primer-ief.1`) | Extend upstream `resolveSocketUser(headers)` to fall back to `verifyRequestIdentity(headers)` + `ensureUserProvisioned(email)` under Cloud Run IAP / Firebase Auth. |
 | `src/app/api/auth/[...nextauth]/route.ts` | Modify | `primer-ief` (`primer-ief.1`) | Synthesize NextAuth session response AND mint a signed `next-auth.session-token` cookie for verified IAP / Firebase requests. |
 | `src/middleware.ts` | Modify | `primer-ief` (`primer-ief.1`) | Permit requests carrying `x-goog-iap-jwt-assertion` (when `IAP_ENABLED=true`) or `primer-firebase-token` (when `FIREBASE_PROJECT_ID` is set). |
 | `src/app/components/Header.tsx` | Modify | `primer-ief` (`primer-ief.2`) | Use `session.user.authProvider === 'iap'` to route sign-out to `/?gcp-iap-mode=CLEAR_LOGIN_COOKIE`. |
@@ -377,6 +377,7 @@ Per `./docs/extending/adding-a-database.md` and the user requirement **"A dedica
 | `src/lib/firestore.ts` | Create | `primer-59q` (`primer-59q.2`) | Firestore singleton client (`ADC`) + `FirestoreUserStore`, `FirestoreSessionStore` (with 1 MiB overflow guard), and `FirestoreClassStore`. |
 | `src/lib/__tests__/firestore.test.ts` | Create | `primer-59q` (`primer-59q.2`) | Unit tests for Firestore stores with in-memory collection mocks. |
 | `src/app/lib/sessions/readSessionMetadata.ts` | Create | `primer-59q` (`primer-59q.2`) | Shared session reader checking `FirestoreSessionStore.get(sessionId)` first with local disk `session.json` fallback. |
+| `src/app/lib/sessions/sessionOwnership.ts` | Modify | `primer-59q` (`primer-59q.2`) | Route `readSessionOwnerEmail` and `sessionExists` through `readSessionMetadata` so Firestore-backed sessions validate ownership across Cloud Run instances. |
 | `src/app/lib/sessions/createFreshSessionRow.ts` | Modify | `primer-59q` (`primer-59q.2`) | Synchronously `await` both `FirestoreSessionStore.create` and local disk `atomicWriteJson`. |
 | `src/app/lib/sessions/mutateSessionMetadata.ts` | Modify | `primer-59q` (`primer-59q.2`) | Synchronously `await` both `FirestoreSessionStore.mutate` (seeding from disk if needed) and local disk `atomicWriteJson`. |
 | `src/app/lib/sessions/findUserSession.ts` | Modify | `primer-59q` (`primer-59q.2`) | Query Firestore `primer_sessions` by `(experienceId, userId)` first when `isFirestoreEnabled()` is true. |

@@ -20,6 +20,8 @@ import {
   AIRequestHandler
 } from './managers';
 import { fireObjectiveSignal } from '@/app/lib/workflow-phases/objectiveSignals';
+import { getEffectiveUserEmail } from '@/lib/devAuth';
+import { canPlayExperience, canUseSession } from '@/lib/socketAuthorization';
 
 const logger = createModuleLogger('backend-agent');
 
@@ -58,6 +60,28 @@ export async function POST(request: NextRequest) {
     }
 
     const validatedData = validationResult.data;
+
+    // Authorization: the same rules the Socket.IO agent events enforce.
+    // Signing in is not enough — the user must have access to the experience
+    // (as on /play/[id]) and own the session the agent will read and write.
+    const authorizedEmail = getEffectiveUserEmail(token?.email);
+    if (!authorizedEmail) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!(await canPlayExperience(authorizedEmail, validatedData.experienceId))) {
+      logger.warn(
+        { userEmail: authorizedEmail, experienceId: validatedData.experienceId },
+        'Backend agent request denied: no access to experience'
+      );
+      return NextResponse.json({ error: 'You do not have access to this experience' }, { status: 403 });
+    }
+    if (!(await canUseSession(authorizedEmail, validatedData.experienceId, validatedData.sessionId))) {
+      logger.warn(
+        { userEmail: authorizedEmail, experienceId: validatedData.experienceId, sessionId: validatedData.sessionId },
+        'Backend agent request denied: session not owned by user'
+      );
+      return NextResponse.json({ error: 'You do not have access to this session' }, { status: 403 });
+    }
 
     logger.debug({
       agentType: validatedData.agentType,

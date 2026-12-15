@@ -1,5 +1,6 @@
 import { createModuleLogger } from '@/lib/logger';
 import { env } from '@/config/env';
+import { internalApiHeaders } from '@/lib/internalApiAuth';
 
 const logger = createModuleLogger('backend-agent-toast');
 
@@ -48,15 +49,12 @@ export async function sendToastNotification(sessionId: string, message: string, 
   
   try {
     const fetchStart = Date.now();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (env.NEXTAUTH_SECRET) {
-      headers['x-internal-secret'] = env.NEXTAUTH_SECRET;
-    }
     const response = await fetch(url, {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        ...internalApiHeaders(),
+      },
       body: JSON.stringify({
         sessionId,
         message,

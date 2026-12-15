@@ -8,6 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { env } from '@/config/env';
+import { internalApiHeaders } from '@/lib/internalApiAuth';
 import { createModuleLogger } from '@/lib/logger';
 
 const logger = createModuleLogger('diagnostic-internal-fetch');
@@ -106,6 +107,7 @@ export async function GET(_request: NextRequest) {
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Internal-Diagnostic-Test',
+        ...internalApiHeaders(),
       },
       body: JSON.stringify({
         sessionId: 'diagnostic-test-session',
@@ -166,6 +168,7 @@ export async function GET(_request: NextRequest) {
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Internal-Diagnostic-Test',
+        ...internalApiHeaders(),
       },
       body: JSON.stringify({
         sessionId: 'diagnostic-test-session',

@@ -206,11 +206,6 @@ export interface ServerToClientEvents {
 }
 
 export interface ClientToServerEvents {
-  'client:message': (data: {
-    message: string;
-    timestamp: number;
-  }) => void;
-  
   // Tool calling
   'tool.call': (data: ToolCallEvent) => void;
   
@@ -241,6 +236,14 @@ export interface InterServerEvents {
 }
 
 export interface SocketData {
+  /**
+   * Signed-in user's email, set by the handshake auth middleware
+   * (src/lib/socketAuth.ts). The only trusted source of user identity on a
+   * socket — never use client-supplied fields like handshake.auth.userEmail.
+   */
+  userEmail?: string;
+  /** Signed-in user's display name from the session token, if any. */
+  userName?: string | null;
   sessionId?: string;
   experienceId?: string;
   agentKey?: string;
